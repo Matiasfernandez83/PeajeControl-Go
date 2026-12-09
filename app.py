@@ -83,6 +83,10 @@ def datos_contacto():
         "mailto": f"mailto:{email}?subject={quote(asunto)}" if email else "",
         "whatsapp_url": f"https://wa.me/{digitos}?text={quote(asunto)}" if whatsapp else "",
         "hay": bool(email or whatsapp),
+        "prueba_url": f"https://wa.me/{digitos}?text={quote('Hola, quiero pedir mi prueba gratis de PeajeControl Go.')}" if whatsapp else "",
+        # Un enlace por plan: WhatsApp con el plan nombrado; sin WhatsApp configurado, lleva a /demo.
+        "planes": {n: (f"https://wa.me/{digitos}?text={quote(f'Hola, quiero pedir mi prueba gratis de PeajeControl Go: Plan {n} ({r}).')}" if whatsapp else "/demo")
+                   for n, r in (("Chico", "hasta 25 unidades"), ("Mediano", "26 a 100 unidades"), ("Flota", "más de 100 unidades"))},
     }
 
 @app.context_processor

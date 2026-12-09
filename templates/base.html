@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PeajeControl Go</title>
+<title>{% if es_demo %}Demo · PeajeControl Go{% else %}PeajeControl Go{% endif %}</title>
 <script>/* Unico script inline: aplica el tema guardado ('pc-tema') ANTES del primer dibujo, para que no parpadee
    (por defecto: nocturno). Tiene que ser sincrono y estar antes de los CSS; el resto del JS esta en static/js. */
 (function(){var t='dark';try{if(localStorage.getItem('pc-tema')==='light')t='light';}catch(e){}
@@ -58,7 +58,7 @@ document.documentElement.setAttribute('data-theme',t);})();</script>
 </svg>
 <aside>
   <div class="marca">
-    <svg class="wm-ico" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="PeajesControl Go">
+    <svg class="wm-ico" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="PeajeControl Go">
       <defs>
         <linearGradient id="pcbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3d4a"/><stop offset="1" stop-color="#bd040f"/></linearGradient>
         <linearGradient id="pcbo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d3d8e0"/></linearGradient>

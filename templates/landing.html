@@ -53,7 +53,7 @@
   <div class="wrap">
     <nav class="nav">
       <div class="wm">
-        <svg class="wm-ico" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="PeajesControl Go">
+        <svg class="wm-ico" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-label="PeajeControl Go">
           <defs>
             <linearGradient id="pcbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff3d4a"/><stop offset="1" stop-color="#bd040f"/></linearGradient>
             <linearGradient id="pcbo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d3d8e0"/></linearGradient>
@@ -94,10 +94,11 @@
         Lo que hoy te lleva horas de Excel se resuelve en mucho menos tiempo, y te marca las diferencias entre lo facturado y lo cargado.</p>
       <div class="acciones">
         <a class="btn btn-rojo" href="/demo">Ver demo, sin registrarte <svg class="i" aria-hidden="true"><use href="#ic-arrow"/></svg></a>
-        {% if contacto.hay %}
-        <a class="btn btn-vidrio" href="#contacto">Solicitar demo</a>
+        {% if contacto.whatsapp %}
+        <a class="btn btn-vidrio" href="{{ contacto.prueba_url }}" target="_blank" rel="noopener">Pedir mi prueba gratis</a>
+        {% elif contacto.mailto %}
+        <a class="btn btn-vidrio" href="{{ contacto.mailto }}">Pedir mi prueba gratis</a>
         {% endif %}
-        <a class="btn btn-vidrio" href="/login">Ingresar</a>
       </div>
       <div class="producto"><b>Software para flotas</b> · Control de peajes &amp; gastos</div>
     </div>
@@ -159,22 +160,30 @@
     <h2 class="titulo">Según el tamaño de tu flota</h2>
     <div class="grilla g3">
       <div class="tarjeta plan"><div class="et">Plan Chico</div><div class="flota">Hasta 25 unidades</div>
-        <p>Ideal para empresas que arrancan a ordenar sus peajes y gastos.</p></div>
+        <div class="precio">$49.000<small>/mes</small></div>
+        <p>Ideal para empresas que arrancan a ordenar sus peajes y gastos.</p>
+        <a class="btn btn-plan" href="{{ contacto.planes['Chico'] }}"{% if contacto.whatsapp %} target="_blank" rel="noopener"{% endif %}>Pedir mi prueba</a></div>
       <div class="tarjeta plan destacado"><span class="badge">Recomendado</span><div class="et">Plan Mediano</div><div class="flota">26 a 100 unidades</div>
-        <p>Para flotas en crecimiento que ya necesitan control fino por unidad.</p></div>
+        <div class="precio">$119.000<small>/mes</small></div>
+        <p>Para flotas en crecimiento que ya necesitan control fino por unidad.</p>
+        <a class="btn btn-rojo" href="{{ contacto.planes['Mediano'] }}"{% if contacto.whatsapp %} target="_blank" rel="noopener"{% endif %}>Pedir mi prueba</a></div>
       <div class="tarjeta plan"><div class="et">Plan Flota</div><div class="flota">Más de 100 unidades</div>
-        <p>A medida, según la cantidad de unidades y la forma de carga.</p></div>
+        <div class="precio">desde $219.000<small>/mes</small></div>
+        <p>A medida, según la cantidad de unidades y la forma de carga.</p>
+        <a class="btn btn-plan" href="{{ contacto.planes['Flota'] }}"{% if contacto.whatsapp %} target="_blank" rel="noopener"{% endif %}>Pedir mi prueba</a></div>
     </div>
+    <p class="nota-precios">Precios finales en pesos, sin IVA. Se actualizan cada 3 meses.</p>
+    <p class="prueba-precios"><b>30 días de prueba gratis</b> · Primeros 5 clientes: 50% de descuento por 12 meses</p>
   </section>
 
   <section class="cta" id="contacto">
     {% if contacto.hay %}
-    <h2>Pedí una demo y ordená los peajes de tu flota.</h2>
+    <h2>Pedí tu prueba y ordená los peajes de tu flota.</h2>
     <div class="datos">
       {% if contacto.email %}<a class="dato" href="{{ contacto.mailto }}"><svg class="i" aria-hidden="true"><use href="#ic-mail"/></svg> {{ contacto.email }}</a>{% endif %}
       {% if contacto.whatsapp %}<a class="dato" href="{{ contacto.whatsapp_url }}" target="_blank" rel="noopener"><svg class="i" aria-hidden="true"><use href="#ic-phone"/></svg> {{ contacto.whatsapp }}</a>{% endif %}
       <a class="btn btn-blanco" href="/demo">Ver demo, sin registrarte</a>
-      <a class="btn btn-blanco" href="{{ contacto.mailto or contacto.whatsapp_url }}"{% if not contacto.mailto %} target="_blank" rel="noopener"{% endif %}>Solicitar demo</a>
+      <a class="btn btn-blanco" href="{{ contacto.whatsapp_url or contacto.mailto }}"{% if contacto.whatsapp %} target="_blank" rel="noopener"{% endif %}>Pedir mi prueba gratis</a>
     </div>
     {% else %}
     <h2>Ordená los peajes de tu flota.</h2>
@@ -188,7 +197,7 @@
   <footer class="pie">
     <span>PeajeControl Go — Software de control de peajes y gastos de flota.</span>
     <nav class="legal-links" aria-label="Información legal"><a href="/privacidad">Política de privacidad</a><a href="/terminos">Términos y condiciones</a></nav>
-    <span class="sinia"><svg class="i" aria-hidden="true"><use href="#ic-shield"/></svg> Datos separados por empresa · conexión cifrada · sin IA</span>
+    <span class="sinia"><svg class="i" aria-hidden="true"><use href="#ic-shield"/></svg> Datos separados por empresa · conexión cifrada</span>
   </footer>
 
 </div>
