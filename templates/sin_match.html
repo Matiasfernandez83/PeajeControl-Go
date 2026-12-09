@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_vacio.html" import vacio %}
+{% from "_paginado.html" import paginado %}
+{% block cuerpo %}
+<h1>TAGs sin match</h1>
+<p class="sub">TAGs que aparecen en tus facturas pero no están en la flota. Sus pasadas suman plata sin responsable asignado.</p>
+
+<div class="tarjeta">
+  <div class="acciones" style="gap:24px;align-items:baseline;margin-bottom:12px;flex-wrap:wrap">
+    <div><span class="dato">{{ total }}</span> <span class="mini" style="margin:0">TAGs sin match</span></div>
+    <div><span class="dato">{{ pasadas }}</span> <span class="mini" style="margin:0">pasadas</span></div>
+    <div><span class="dato" style="color:var(--rojo)">{{ monto|pesos }}</span> <span class="mini" style="margin:0">sin asignar</span></div>
+  </div>
+  {% if total %}<p class="mini">Al agregar un TAG a la flota, sus pasadas ya cargadas se asignan solas al responsable y al equipo.{% if es_demo %} En la demo se puede mirar, no agregar.{% endif %}</p>{% endif %}
+  <div class="tabla-wrap">
+  <table>
+    <tr><th>TAG</th><th class="num">Pasadas</th><th class="num">Monto</th><th class="ocultar-mov">Última fecha</th><th class="ocultar-mov">Concesionaria</th>{% if not es_demo %}<th></th>{% endif %}</tr>
+    {% for g in tags %}
+    <tr>
+      <td class="mono"><a href="/movimientos?q={{ g.tag|urlencode }}">{{ g.tag }}</a></td>
+      <td class="num">{{ g.n }}</td>
+      <td class="num">{{ g.t|pesos }}</td>
+      <td class="ocultar-mov fecha">{{ g.ult }}</td>
+      <td class="ocultar-mov">{{ g.emisores }}</td>
+      {% if not es_demo %}<td style="text-align:right;white-space:nowrap">
+        <button class="btn chico" type="button" data-tag="{{ g.tag }}" onclick="abrirEquipo(this)"><svg class="i"><use href="#i-mas"/></svg>Agregar a la flota</button>
+      </td>{% endif %}
+    </tr>
+    {% else %}<tr><td colspan="{{ 5 if es_demo else 6 }}" class="td-vacio">{{ vacio('camion', 'No hay TAGs sin match', 'Todas las pasadas cargadas pertenecen a equipos de tu flota.') }}</td></tr>{% endfor %}
+  </table>
+  </div>
+  {{ paginado(pagina, paginas) }}
+</div>
+
+{% if not es_demo %}{% set volver_a_sin_match = true %}{% include "_modal_equipo.html" %}{% endif %}
+{% endblock %}
+{% block script %}
+{% if not es_demo %}<script src="{{ url_for('static', filename='js/flota.js') }}" defer></script>{% endif %}
+{% endblock %}

@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from urllib.parse import quote, urlparse
 from flask import (Flask, g, request, redirect, session, render_template, send_file, url_for, flash, jsonify,
-                   abort, has_request_context, make_response)
+                   abort, has_request_context, make_response, send_from_directory)
 from werkzeug.security import generate_password_hash, check_password_hash
 from openpyxl import load_workbook, Workbook
 
@@ -97,7 +97,8 @@ DEMO_DURACION = 30 * 60
 DEMO_AVISO = "En la demo no se modifica nada. ¿Querés probarlo con tus facturas?"
 DEMO_PERMITIDAS = frozenset({
     "dashboard", "ver", "ver_archivo", "ver_factura", "movimientos", "importar", "flota", "gastos", "reportes",
-    "descargar_archivo", "exportar", "exportar_gastos", "static", "landing", "salir", "demo_entrar"})
+    "descargar_archivo", "exportar", "exportar_gastos", "sin_match", "static", "landing", "salir", "demo_entrar",
+    "privacidad", "terminos", "favicon"})
 DEMO_LIMITES = {"entrada": (20, 3600), "excel": (5, 3600)}   # ingresos a /demo y exportaciones Excel: maximo por hora y por IP
 USOS_DEMO = defaultdict(list)                                  # (tipo, ip) -> instantes de uso (en memoria, como INTENTOS)
 
@@ -133,6 +134,8 @@ def modo_demo():
         flash("La demo terminó (dura 30 minutos). ¿Querés probarlo con tus facturas?")
         return redirect("/")
     ep = request.endpoint
+    if ep is None and request.url_rule is None and type(request.routing_exception).__name__ == "NotFound":
+        return None   # ninguna ruta coincide: sale la pagina 404 amistosa (no hay nada que bloquear)
     if request.method in ("GET", "HEAD") and ep in DEMO_PERMITIDAS:
         if ep in ("exportar", "exportar_gastos") and demo_excedido("excel"):
             flash("Llegaste al máximo de exportaciones de la demo (5 por hora).")
@@ -159,7 +162,7 @@ def validar_csrf():
     if request.method == "POST":
         enviado, esperado = request.form.get("_csrf", ""), session.get("_csrf", "")
         if not esperado or not hmac.compare_digest(enviado, esperado):
-            return "Solicitud invalida (CSRF). Recargá la pagina e intentá de nuevo.", 400
+            return "Solicitud inválida (CSRF). Recargá la página e intentá de nuevo.", 400
 
 INTENTOS = defaultdict(list)  # clave (email o IP) -> instantes de logins fallidos
 MAX_INTENTOS, VENTANA = 5, 300  # 5 fallos cada 5 minutos
@@ -292,7 +295,8 @@ def _esquema():
         patente TEXT, concepto TEXT, monto {real}, dueno TEXT, equipo TEXT,
         verificado INTEGER DEFAULT 0, archivo TEXT, creado TEXT);
     CREATE TABLE IF NOT EXISTS archivos(id {pk}, empresa_id INTEGER, nombre TEXT, tipo TEXT,
-        total_doc {real} DEFAULT 0, contenido TEXT, mime TEXT, creado TEXT, huella TEXT);
+        total_doc {real} DEFAULT 0, contenido TEXT, mime TEXT, creado TEXT, huella TEXT,
+        total_pagar {real} DEFAULT 0, bonificacion {real} DEFAULT 0, emisor TEXT);
     CREATE TABLE IF NOT EXISTS resumenes(id {pk}, empresa_id INTEGER, archivo TEXT, banco TEXT,
         titular TEXT, periodo TEXT, vencimiento TEXT, total_resumen {real}, creado TEXT);
     CREATE TABLE IF NOT EXISTS gastos(id {pk}, empresa_id INTEGER, resumen_id INTEGER,
@@ -319,9 +323,12 @@ def _fix_archivos_unique(con):
             cols = [c["name"] for c in con.execute(f"PRAGMA index_info({idx['name']})").fetchall()]
             if cols == ["nombre"]:
                 con.execute("""CREATE TABLE archivos_new(id INTEGER PRIMARY KEY, empresa_id INTEGER,
-                    nombre TEXT, tipo TEXT, total_doc REAL DEFAULT 0, contenido TEXT, mime TEXT, creado TEXT, huella TEXT)""")
-                con.execute("""INSERT INTO archivos_new(id,empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella)
-                    SELECT id,empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella FROM archivos""")
+                    nombre TEXT, tipo TEXT, total_doc REAL DEFAULT 0, contenido TEXT, mime TEXT, creado TEXT, huella TEXT,
+                    total_pagar REAL DEFAULT 0, bonificacion REAL DEFAULT 0, emisor TEXT)""")
+                tiene = _columnas(con, "archivos")   # copia solo las columnas que la tabla vieja ya tenia
+                lc = ",".join(c for c in ("id", "empresa_id", "nombre", "tipo", "total_doc", "contenido", "mime", "creado",
+                                          "huella", "total_pagar", "bonificacion", "emisor") if c in tiene)
+                con.execute(f"INSERT INTO archivos_new({lc}) SELECT {lc} FROM archivos")
                 con.execute("DROP TABLE archivos")
                 con.execute("ALTER TABLE archivos_new RENAME TO archivos")
                 break
@@ -340,7 +347,8 @@ def _columnas_esperadas():
                         ("monto", real), ("dueno", "TEXT"), ("equipo", "TEXT"),
                         ("verificado", "INTEGER DEFAULT 0"), ("archivo", "TEXT"), ("creado", "TEXT")],
         "archivos": [("nombre", "TEXT"), ("tipo", "TEXT"), ("total_doc", real + " DEFAULT 0"),
-                     ("contenido", "TEXT"), ("mime", "TEXT"), ("creado", "TEXT"), ("huella", "TEXT")],
+                     ("contenido", "TEXT"), ("mime", "TEXT"), ("creado", "TEXT"), ("huella", "TEXT"),
+                     ("total_pagar", real + " DEFAULT 0"), ("bonificacion", real + " DEFAULT 0"), ("emisor", "TEXT")],
         "resumenes": [("archivo", "TEXT"), ("banco", "TEXT"), ("titular", "TEXT"), ("periodo", "TEXT"),
                       ("vencimiento", "TEXT"), ("total_resumen", real), ("creado", "TEXT")],
         "gastos": [("resumen_id", "INTEGER"), ("fecha", "TEXT"), ("concepto", "TEXT"),
@@ -604,6 +612,34 @@ def _neto_declarado(texto, emisor):
             neto = norm_monto(toks[i])
     return neto
 
+RE_TOTAL_A_PAGAR = re.compile(r"TOTAL A PAGAR\s+(" + _MONTO + r")(?![\d.,]*\d)")
+
+def _total_a_pagar(texto):
+    """Importe final de la factura (con IVA e impuestos, bonificacion ya descontada). 0.0 si no lo declara."""
+    lineas = texto.split("\n")
+    total = 0.0
+    for i, linea in enumerate(lineas):
+        m = RE_TOTAL_A_PAGAR.search(linea)           # AUBASA, Mercosur, GCO, AP01 (ultima hoja)
+        if m:
+            total = norm_monto(m.group(1)); continue
+        if linea.strip() == "Total":                  # AUSA: "Total" y debajo el importe
+            if i + 1 < len(lineas):
+                mt = RE_MONTO_PEAJE.fullmatch(lineas[i + 1].strip())
+                if mt: total = norm_monto(mt.group(0))
+        elif RE_SOLO_NUMEROS.match(linea):
+            toks = RE_MONTO_PEAJE.findall(linea)
+            if len(toks) >= 6:                        # CEAMSE / AUSOL: ultima cifra de la fila de totales
+                total = norm_monto(toks[-1])
+            elif len(toks) >= 4 and "Total" in linea:  # Caminos: "... Total 967922.86"
+                total = norm_monto(toks[-1])
+    return total
+
+def _bonificacion(items, ajustes):
+    """Suma (en positivo) de las bonificaciones de la factura, con o sin TAG."""
+    b = sum(m for n, m in ajustes if "BONIF" in n.upper())
+    b += sum(i["monto"] for i in items if "BONIF" in i["concepto"].upper() and i["monto"] < 0)
+    return round(abs(b), 2)
+
 def _limpiar_concepto(seg):
     seg = re.sub(r"^\s*GASTOS ADMINISTRATIVOS\s+" + _MONTO + r"\s*", "", seg, flags=re.I)
     seg = re.sub(r"^\s*\d+\s+", "", seg)
@@ -669,13 +705,14 @@ def analizar_texto_peajes(texto):
     # AUSA: el AJUSTE CONTRIBUCION ESPECIAL va como "No gravado", fuera del neto de pases.
     aj = sum(m for n, m in ajustes if "CONTRIBUCION" not in n.upper())
     return {"emisor": emisor, "items": items, "ajustes": ajustes, "neto": neto,
-            "total_doc": round(neto - aj, 2) if neto else 0.0}
+            "total_doc": round(neto - aj, 2) if neto else 0.0,
+            "total_pagar": _total_a_pagar(texto), "bonificacion": _bonificacion(items, ajustes)}
 
 def parsear_pdf_peajes(archivo):
     r = parsear_factura_peajes(archivo)
     if not r["emisor"] and not r["items"]:
         raise LecturaError("no reconozco el emisor de este PDF (no es una factura de peaje conocida).")
-    return r["items"], r["total_doc"], r["emisor"]
+    return r["items"], r["total_doc"], r["emisor"], r["total_pagar"], r["bonificacion"]
 
 def parsear_pdf_tarjeta(archivo):
     texto = texto_pdf(archivo)
@@ -728,14 +765,15 @@ def extraer_items_peajes(arch, contenido):
         items.append({"fecha": fmt_fecha(get("fecha")), "tag": norm_tag(get("tag")),
                       "patente": str(get("patente") or "").strip().upper(),
                       "concepto": str(get("concepto") or "Peaje").strip(), "monto": monto})
-    return items, 0.0, "Excel/CSV"
+    return items, 0.0, "Excel/CSV", 0.0, 0.0
 
-def guardar_archivo(nombre, tipo, total_doc, contenido, mime, huella=""):
+def guardar_archivo(nombre, tipo, total_doc, contenido, mime, huella="", total_pagar=0.0, bonificacion=0.0, emisor=""):
     """Guarda el archivo original. Nunca pisa otro: el nombre ya llega libre (ver nombre_libre)."""
     b64 = base64.b64encode(contenido).decode() if contenido else ""
-    db().execute("""INSERT INTO archivos(empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella)
-        VALUES(?,?,?,?,?,?,?,?)""",
-        (emp(), nombre, tipo, total_doc, b64, mime, datetime.now().strftime("%d/%m/%Y %H:%M"), huella))
+    db().execute("""INSERT INTO archivos(empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella,total_pagar,bonificacion,emisor)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (emp(), nombre, tipo, total_doc, b64, mime, datetime.now().strftime("%d/%m/%Y %H:%M"), huella,
+         total_pagar or 0, bonificacion or 0, emisor or ""))
 
 def huella_de(contenido):
     return hashlib.sha256(contenido or b"").hexdigest()
@@ -801,13 +839,17 @@ def _huella_clave(hash_clave):
     """Marca corta de la clave guardada: si la clave cambia, las sesiones abiertas con la clave vieja dejan de valer."""
     return hashlib.sha256((hash_clave or "").encode()).hexdigest()[:16]
 
+PUBLICAS = ("login", "static", "landing", "dashboard", "demo_entrar", "privacidad", "terminos", "favicon")
+
 @app.before_request
 def requiere_login():
     # "dashboard" es la raiz "/": sin sesion muestra la landing (ver dashboard()); con sesion, el tablero.
     ep = request.endpoint
+    if ep is None:
+        return None   # ninguna ruta coincide (404/405): sale la pagina amigable, sin redirigir al login
     if not session.get("uid"):
-        return None if ep in ("login", "static", "landing", "dashboard", "demo_entrar") else redirect("/login")
-    if session.get("rol") == "demo" or ep in ("login", "static", "landing", "demo_entrar", "salir"):
+        return None if ep in PUBLICAS else redirect("/login")
+    if session.get("rol") == "demo" or ep in PUBLICAS + ("salir",):
         return None
     # Revalida la sesion contra la base en cada request (una consulta por clave primaria): si el usuario o su empresa
     # ya no existen, o le cambiaron la clave, se cierra la sesion; el rol y la empresa se toman SIEMPRE de la base.
@@ -843,7 +885,7 @@ def login():
                            rol=u["rol"], empresa_id=u["empresa_id"], ck=_huella_clave(u["clave"]))
             return redirect("/")
         for k in claves: INTENTOS[k].append(time.time())
-        flash("Credenciales invalidas.")
+        flash("Credenciales inválidas.")
     return render_template("login.html")
 
 @app.route("/salir")
@@ -871,7 +913,90 @@ def demo_entrar():
 @app.errorhandler(413)
 def archivo_muy_grande(_):
     mb = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
-    return f"Lo que subiste supera el limite permitido ({mb} MB por envio). Dividilo en partes o comprimilo.", 413
+    return f"Lo que subiste supera el límite permitido ({mb} MB por envío). Dividilo en partes o comprimilo.", 413
+
+# ================= PAGINAS LEGALES, ICONO, PAGINAS DE ERROR Y REGISTRO DE ERRORES =================
+LEGAL_ACTUALIZADO = "16 de noviembre de 2026"   # cambiar cada vez que se edite el texto de /privacidad o /terminos
+
+@app.context_processor
+def inyectar_legal():
+    """Datos del responsable para /privacidad y /terminos. Domicilio y CUIT salen de variables de entorno OPCIONALES
+    (LEGAL_DOMICILIO, LEGAL_CUIT): si faltan, la pagina no los muestra (nunca datos inventados)."""
+    return {"legal": {"actualizado": LEGAL_ACTUALIZADO,
+                      "domicilio": (os.environ.get("LEGAL_DOMICILIO") or "").strip(),
+                      "cuit": (os.environ.get("LEGAL_CUIT") or "").strip()}}
+
+@app.route("/privacidad")
+def privacidad():
+    return render_template("privacidad.html")
+
+@app.route("/terminos")
+def terminos():
+    return render_template("terminos.html")
+
+@app.route("/favicon.ico")
+def favicon():
+    return send_from_directory(os.path.join(app.static_folder, "img"), "favicon.ico", max_age=86400)
+
+def pagina_error(codigo, titulo, texto):
+    """Pagina de error amigable (con o sin sesion, tambien en la demo). Si hasta la plantilla falla, texto simple."""
+    try:
+        return render_template("error.html", codigo=codigo, titulo=titulo, texto=texto), codigo
+    except Exception:
+        return (f"<!doctype html><meta charset=utf-8><title>{titulo}</title><h1>{titulo}</h1><p>{texto}</p>"
+                f"<p><a href=\"/\">Volver al inicio</a></p>"), codigo
+
+@app.errorhandler(404)
+def error_404(_):
+    return pagina_error(404, "No encontramos esa página", "La dirección puede estar mal escrita o la página ya no existe.")
+
+@app.errorhandler(405)
+def error_405(_):
+    return pagina_error(405, "Esa acción no está disponible", "Volvé al inicio y probá de nuevo desde ahí.")
+
+@app.errorhandler(429)
+def error_429(_):
+    return pagina_error(429, "Demasiados intentos", "Esperá unos minutos y volvé a probar.")
+
+@app.errorhandler(500)
+def error_500(_):
+    # El detalle ya quedo en el log (Flask lo registra antes de llegar acá, con el formato de abajo).
+    return pagina_error(500, "Algo salió mal de nuestro lado", "El problema quedó registrado. Probá de nuevo en unos minutos.")
+
+# --- Registro de errores: va a stderr (los logs de Render). Cada linea lleva fecha, metodo, ruta (sin parametros),
+# usuario y empresa (solo numeros internos, nunca correos ni datos cargados) y se tapan URLs con clave y claves sueltas. ---
+import logging
+from flask.logging import default_handler
+
+class _ContextoRequest(logging.Filter):
+    def filter(self, r):
+        enreq = has_request_context()
+        r.metodo = request.method if enreq else "-"
+        r.ruta = request.path if enreq else "-"
+        r.uid = session.get("uid", "-") if enreq else "-"
+        r.empresa = session.get("empresa_id", "-") if enreq else "-"
+        return True
+
+class _FormatoSeguro(logging.Formatter):
+    _SECRETOS = ((re.compile(r"([a-z][a-z0-9+.\-]*://)[^/\s:@]+:[^@\s]+@", re.I), r"\1***:***@"),
+                 (re.compile(r"(password|passwd|pwd|clave|secret|token|api[_-]?key)(\s*[=:]\s*)\S+", re.I), r"\1\2***"))
+    def format(self, record):
+        texto = super().format(record)
+        for rx, reemplazo in self._SECRETOS:
+            texto = rx.sub(reemplazo, texto)
+        return texto
+
+def configurar_logs():
+    app.logger.removeHandler(default_handler)
+    h = logging.StreamHandler(sys.stderr)
+    h.addFilter(_ContextoRequest())
+    h.setFormatter(_FormatoSeguro("%(asctime)s %(levelname)s %(metodo)s %(ruta)s uid=%(uid)s empresa=%(empresa)s | %(message)s",
+                                  "%Y-%m-%d %H:%M:%S"))
+    app.logger.addHandler(h)
+    app.logger.setLevel(os.environ.get("LOG_LEVEL", "INFO").upper())
+    app.logger.propagate = False
+
+configurar_logs()
 
 def xl(v):
     """Anti inyeccion de formulas: un texto que empieza con = + - @ (o control) se prefija con comilla."""
@@ -895,7 +1020,10 @@ def dashboard():
         WHERE empresa_id=? GROUP BY 1""", (E,)).fetchall()
     ult = d.execute(SEL_MOV + " WHERE m.empresa_id=? ORDER BY m.id DESC LIMIT 20", (E,)).fetchall()
     maximo = max([r["t"] for r in top], default=1)
-    return render_template("dashboard.html", kpi=kpi, top=top, dist=dist, ult=ult, maximo=maximo)
+    pagar = d.execute("""SELECT COALESCE(SUM(total_pagar),0) tp, COALESCE(SUM(bonificacion),0) bon, COUNT(*) n
+        FROM archivos WHERE empresa_id=? AND tipo='Peajes' AND total_pagar>0""", (E,)).fetchone()   # lo que dicen las facturas
+    return render_template("dashboard.html", kpi=kpi, top=top, dist=dist, ult=ult, maximo=maximo, pagar=pagar,
+                           hay_sin_match=any('Sin' in r['k'] for r in dist))
 
 # --- Trazabilidad: cada movimiento sale con el id del archivo (factura) del que viene ---
 SEL_MOV = ("SELECT m.*, a.id archivo_id FROM movimientos m LEFT JOIN archivos a "
@@ -976,7 +1104,7 @@ def ver(tipo):
     movs = d.execute(SEL_MOV + where + f" ORDER BY {orden} LIMIT ? OFFSET ?", args + [MOV_POR_PAGINA, off]).fetchall()
     archivo = None
     if tipo == "factura":
-        archivo = d.execute("SELECT id,nombre,tipo,total_doc,mime,creado FROM archivos WHERE empresa_id=? AND nombre=?",
+        archivo = d.execute("SELECT id,nombre,tipo,total_doc,total_pagar,bonificacion,mime,creado FROM archivos WHERE empresa_id=? AND nombre=?",
                             (E, arg)).fetchone()
     return render_template("detalle.html", modo="detalle", titulo=titulo, volver=volver, tipo=tipo, enlace="",
                            movs=movs, grupos=[], total=resumen["n"], resumen=resumen, pagina=pagina, paginas=paginas,
@@ -1019,7 +1147,7 @@ def movimientos():
     if vista == "vehiculo":
         grupos = d.execute("""SELECT COALESCE(NULLIF(patente,''),'S/D') g, COUNT(*) n,
             SUM(monto) t, MAX(dueno) sub FROM movimientos WHERE empresa_id=? GROUP BY 1 ORDER BY t DESC""", (E,)).fetchall()
-        return render_template("movimientos.html", vista=vista, grupos=grupos, q=q, movs=[], etiqueta="Vehiculo")
+        return render_template("movimientos.html", vista=vista, grupos=grupos, q=q, movs=[], etiqueta="Vehículo")
     if vista == "responsable":
         grupos = d.execute("""SELECT COALESCE(NULLIF(dueno,''),'Sin asignar') g, COUNT(*) n,
             SUM(monto) t, COUNT(DISTINCT patente) sub FROM movimientos WHERE empresa_id=? GROUP BY 1 ORDER BY t DESC""", (E,)).fetchall()
@@ -1065,7 +1193,7 @@ def procesar_peaje(arch, flota_map, flota_pat):
     r = {"archivo": arch.filename, "emisor": "", "pasadas": 0, "estado": "error", "mensaje": ""}
     try:
         contenido = arch.read()
-        items, total_doc, r["emisor"] = extraer_items_peajes(arch, contenido)
+        items, total_doc, r["emisor"], total_pagar, bonif = extraer_items_peajes(arch, contenido)
     except LecturaError as e:
         r["mensaje"] = str(e); return r
     except Exception:   # inesperado (archivo corrupto, formato raro): el detalle tecnico va al log, nunca al usuario
@@ -1094,7 +1222,7 @@ def procesar_peaje(arch, flota_map, flota_pat):
     try:   # todo o nada por archivo: si algo falla, no queda ningun movimiento a medio cargar
         d.executemany("""INSERT INTO movimientos(empresa_id,fecha,tag,patente,concepto,monto,
             dueno,equipo,verificado,archivo,creado) VALUES(?,?,?,?,?,?,?,?,?,?,?)""", nuevos)
-        guardar_archivo(nombre, "Peajes", total_doc, contenido, mime, huella)
+        guardar_archivo(nombre, "Peajes", total_doc, contenido, mime, huella, total_pagar, bonif, r["emisor"])
         d.commit()
     except INTEGRITY_ERRORS:   # dos cargas iguales a la vez: el indice unico (empresa, huella) deja pasar solo una
         d.rollback()
@@ -1127,7 +1255,7 @@ def importar():
     if request.method == "POST":
         archivos = [a for a in request.files.getlist("archivo") if a and a.filename]
         if not archivos:
-            flash("Elegi al menos un archivo.")
+            flash("Elegí al menos un archivo.")
             return redirect("/importar")
         omitidos = archivos[MAX_ARCHIVOS_CARGA:]
         archivos = archivos[:MAX_ARCHIVOS_CARGA]
@@ -1146,7 +1274,8 @@ def importar():
             flash(f"⚠ Se procesaron los primeros {MAX_ARCHIVOS_CARGA} archivos; quedaron sin procesar {len(omitidos)}.")
         return redirect("/importar")
     flota_n = d.execute("SELECT COUNT(*) n FROM flota WHERE empresa_id=?", (emp(),)).fetchone()["n"]
-    archivos = d.execute("""SELECT m.archivo, COUNT(*) n, SUM(m.monto) t, COALESCE(MAX(a.total_doc),0) td
+    archivos = d.execute("""SELECT m.archivo, COUNT(*) n, SUM(m.monto) t, COALESCE(MAX(a.total_doc),0) td,
+        COALESCE(MAX(a.total_pagar),0) tp, COALESCE(MAX(a.bonificacion),0) bon
         FROM movimientos m LEFT JOIN archivos a ON a.nombre=m.archivo AND a.empresa_id=?
         WHERE m.empresa_id=? GROUP BY m.archivo ORDER BY MAX(m.id) DESC""", (emp(), emp())).fetchall()
     return render_template("importar.html", archivos=archivos, flota_n=flota_n)
@@ -1192,8 +1321,9 @@ def flota():
                     nuevos.append((emp(), t, get("patente").upper(), get("dueno"), get("equipo"), get("estado"), get("marca")))
             d.execute("DELETE FROM flota WHERE empresa_id=?", (emp(),))
             d.executemany("INSERT INTO flota(empresa_id,tag,patente,dueno,equipo,estado,marca) VALUES(?,?,?,?,?,?,?)", nuevos)
+            n = reasignar_movimientos(d)
             d.commit()
-            flash(f"Base actualizada: {len(nuevos)} unidades unicas.")
+            flash(f"Base actualizada: {len(nuevos)} unidades únicas." + _aviso_reasignados(n))
         return redirect("/flota")
     q = request.args.get("q", "").strip()
     pagina = max(_entero(request.args.get("p")), 1)
@@ -1228,6 +1358,38 @@ def _duplicado(d, tag, patente, excluir_id=0):
         if r: return f"Ya existe un equipo con la patente {patente}."
     return None
 
+_PAT_SQL = "REPLACE(REPLACE(UPPER(f.patente),' ',''),'-','')"
+
+def reasignar_movimientos(d, tag=None):
+    """La flota manda: los movimientos de la empresa cuyo TAG esta en la flota toman su responsable, equipo y patente
+    y pasan a verificados. Con `tag`, solo ese TAG. Los de Caminos de las Sierras (sin TAG) se cruzan por patente.
+    Devuelve cuantos movimientos que estaban SIN match quedaron asignados."""
+    E = emp()
+    filtro, args = ("AND m.tag=?", [tag]) if tag else ("", [])
+    sin_match = "(m.verificado=0 OR m.verificado IS NULL)"
+    asignados = d.execute(f"""SELECT COUNT(*) n FROM movimientos m WHERE m.empresa_id=? AND m.tag<>'' AND {sin_match} {filtro}
+        AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=m.empresa_id AND f.tag=m.tag)""", [E] + args).fetchone()["n"]
+    d.execute(f"""UPDATE movimientos SET
+        dueno=COALESCE((SELECT f.dueno FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND f.tag=movimientos.tag ORDER BY f.id LIMIT 1),''),
+        equipo=COALESCE((SELECT f.equipo FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND f.tag=movimientos.tag ORDER BY f.id LIMIT 1),''),
+        patente=COALESCE(NULLIF((SELECT f.patente FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND f.tag=movimientos.tag ORDER BY f.id LIMIT 1),''),patente),
+        verificado=1
+        WHERE empresa_id=? AND tag<>'' {filtro.replace('m.', '')}
+        AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND f.tag=movimientos.tag)""", [E] + args)
+    # Los movimientos sin TAG (Caminos de las Sierras) se cruzan por patente.
+    asignados += d.execute(f"""SELECT COUNT(*) n FROM movimientos m WHERE m.empresa_id=? AND (m.tag IS NULL OR m.tag='')
+        AND m.patente<>'' AND {sin_match} AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=m.empresa_id AND {_PAT_SQL}=m.patente)""", (E,)).fetchone()["n"]
+    d.execute(f"""UPDATE movimientos SET
+        dueno=COALESCE((SELECT f.dueno FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente ORDER BY f.id LIMIT 1),''),
+        equipo=COALESCE((SELECT f.equipo FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente ORDER BY f.id LIMIT 1),''),
+        verificado=1
+        WHERE empresa_id=? AND (tag IS NULL OR tag='') AND patente<>'' AND (verificado=0 OR verificado IS NULL)
+        AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente)""", (E,))
+    return asignados
+
+def _aviso_reasignados(n):
+    return f" Se asignaron {n} movimiento{'s' if n != 1 else ''} que estaban sin match." if n else ""
+
 @app.route("/flota/agregar", methods=["POST"])
 def flota_agregar():
     d = db(); tag, pat, dueno, equipo, estado, marca = _datos_equipo()
@@ -1238,8 +1400,9 @@ def flota_agregar():
     else:
         d.execute("INSERT INTO flota(empresa_id,tag,patente,dueno,equipo,estado,marca) VALUES(?,?,?,?,?,?,?)",
                   (emp(), tag, pat, dueno, equipo, estado, marca))
-        d.commit(); flash("Equipo agregado.")
-    return redirect("/flota")
+        n = reasignar_movimientos(d, tag or None)
+        d.commit(); flash("Equipo agregado." + _aviso_reasignados(n))
+    return redirect("/sin-match" if request.form.get("volver") == "sin-match" else "/flota")
 
 @app.route("/flota/editar/<int:fid>", methods=["POST"])
 def flota_editar(fid):
@@ -1253,7 +1416,8 @@ def flota_editar(fid):
     else:
         d.execute("UPDATE flota SET tag=?,patente=?,dueno=?,equipo=?,estado=?,marca=? WHERE id=? AND empresa_id=?",
                   (tag, pat, dueno, equipo, estado, marca, fid, emp()))
-        d.commit(); flash("Equipo actualizado.")
+        n = reasignar_movimientos(d, tag or None)
+        d.commit(); flash("Equipo actualizado." + _aviso_reasignados(n))
     return redirect("/flota")
 
 @app.route("/flota/borrar/<int:fid>", methods=["POST"])
@@ -1266,6 +1430,54 @@ def flota_borrar(fid):
         d.execute("DELETE FROM flota WHERE id=? AND empresa_id=?", (fid, emp())); d.commit()
     flash("Equipo eliminado." if existe else "Equipo no encontrado.")
     return redirect("/flota")
+
+# --- Panel de TAGs que aparecen en las facturas pero no estan en la flota ---
+def _fecha_orden(col):
+    """Expresion SQL que vuelve 'dd/mm/aaaa' en 'aaaaMMdd' (se ordena como fecha real, no como texto)."""
+    return f"(substr({col},7,4)||substr({col},4,2)||substr({col},1,2))"
+
+def _completar_emisores(d, ids):
+    """Facturas viejas guardadas sin concesionaria: se lee del PDF (solo la 1ra hoja) y queda guardada. Maximo 15 por vez."""
+    if not ids or session.get("rol") == "demo": return
+    import pdfplumber
+    marcas = ",".join("?" * len(ids))
+    d.execute(f"UPDATE archivos SET emisor='Excel/CSV' WHERE empresa_id=? AND mime<>'application/pdf' AND id IN ({marcas})", [emp()] + list(ids))
+    for r in d.execute(f"SELECT id,contenido FROM archivos WHERE empresa_id=? AND mime='application/pdf' AND id IN ({marcas})",
+                       [emp()] + list(ids)).fetchall():
+        try:
+            with pdfplumber.open(io.BytesIO(base64.b64decode(r["contenido"] or ""))) as pdf:
+                nombre = detectar_emisor(pdf.pages[0].extract_text() or "")[0] or "—"
+        except Exception:
+            nombre = "—"
+        d.execute("UPDATE archivos SET emisor=? WHERE id=? AND empresa_id=?", (nombre, r["id"], emp()))
+    d.commit()
+
+SQL_SIN_MATCH = f"""SELECT m.tag, a.id archivo_id, a.emisor, COUNT(*) n, SUM(m.monto) t, MAX({_fecha_orden('m.fecha')}) ult
+    FROM movimientos m LEFT JOIN archivos a ON a.empresa_id=m.empresa_id AND a.nombre=m.archivo
+    WHERE m.empresa_id=? AND (m.verificado=0 OR m.verificado IS NULL) AND m.tag IS NOT NULL AND m.tag<>''
+    GROUP BY m.tag, a.id, a.emisor"""
+
+@app.route("/sin-match")
+def sin_match():
+    d = db(); E = emp()
+    filas = d.execute(SQL_SIN_MATCH, (E,)).fetchall()
+    pendientes = {f["archivo_id"] for f in filas if f["archivo_id"] and not f["emisor"]}
+    if pendientes:
+        _completar_emisores(d, sorted(pendientes)[:15])
+        filas = d.execute(SQL_SIN_MATCH, (E,)).fetchall()
+    tags = {}
+    for f in filas:
+        g = tags.setdefault(f["tag"], {"tag": f["tag"], "n": 0, "t": 0.0, "ult": "", "emisores": set()})
+        g["n"] += f["n"]; g["t"] += f["t"] or 0; g["ult"] = max(g["ult"], f["ult"] or "")
+        if f["emisor"] and f["emisor"] != "—": g["emisores"].add(f["emisor"])
+    lista = sorted(tags.values(), key=lambda g: (-g["t"], g["tag"]))
+    for g in lista:
+        u = g["ult"]; g["ult"] = f"{u[6:8]}/{u[4:6]}/{u[:4]}" if len(u) == 8 else "—"
+        g["emisores"] = ", ".join(sorted(g["emisores"])) or "—"
+    pagina, paginas, off = paginar(len(lista))
+    return render_template("sin_match.html", tags=lista[off:off + MOV_POR_PAGINA], total=len(lista),
+                           pasadas=sum(g["n"] for g in lista), monto=sum(g["t"] for g in lista),
+                           pagina=pagina, paginas=paginas, por_pagina=MOV_POR_PAGINA)
 
 # ================= 3) GASTOS TARJETAS =================
 def procesar_resumen(arch):
@@ -1335,7 +1547,7 @@ def gastos():
     if request.method == "POST":
         archivos = [a for a in request.files.getlist("archivo") if a and a.filename]
         if not archivos:
-            flash("Elegi al menos un archivo.")
+            flash("Elegí al menos un archivo.")
             return redirect("/gastos")
         for a in archivos[:MAX_ARCHIVOS_CARGA]:
             ok, msg = procesar_resumen(a)
@@ -1388,7 +1600,7 @@ def reportes():
     d = db(); E = emp()
     n = d.execute("SELECT COUNT(*) n FROM movimientos WHERE empresa_id=?", (E,)).fetchone()["n"]
     ng = d.execute("SELECT COUNT(*) n FROM gastos WHERE empresa_id=?", (E,)).fetchone()["n"]
-    historial = d.execute("SELECT id,nombre,tipo,total_doc,creado FROM archivos WHERE empresa_id=? ORDER BY id DESC", (E,)).fetchall()
+    historial = d.execute("SELECT id,nombre,tipo,total_doc,total_pagar,bonificacion,creado FROM archivos WHERE empresa_id=? ORDER BY id DESC", (E,)).fetchall()
     return render_template("reportes.html", n=n, ng=ng, historial=historial)
 
 @app.route("/reportes/descargar/<path:nombre>")
@@ -1415,13 +1627,21 @@ def borrar_archivo():
     d.commit(); flash(f"{len(nombres)} archivo(s) y sus registros eliminados.")
     return redirect("/reportes")
 
+def _fecha_excel(v):
+    """'dd/mm/aaaa' -> fecha real de Excel (se ordena y filtra bien). Si no se puede leer, queda el texto."""
+    try: return datetime.strptime(str(v or ""), "%d/%m/%Y")
+    except ValueError: return v
+
 @app.route("/exportar")
 def exportar():
     wb = Workbook(); ws = wb.active; ws.title = "Movimientos"
     ws.append(["FECHA", "TAG", "PATENTE", "CONCEPTO", "MONTO", "RESPONSABLE", "EQUIPO", "VERIFICADO", "ARCHIVO"])
-    for m in db().execute("SELECT * FROM movimientos WHERE empresa_id=? ORDER BY dueno, fecha", (emp(),)):
-        ws.append([xl(v) for v in (m["fecha"], m["tag"], m["patente"], m["concepto"], m["monto"],
+    # por responsable y, dentro de cada uno, por fecha REAL (la fecha se guarda como texto dd/mm/aaaa: no se ordena como texto)
+    for m in db().execute(f"SELECT * FROM movimientos m WHERE empresa_id=? ORDER BY dueno, {_fecha_orden('fecha')}, id", (emp(),)):
+        ws.append([xl(v) for v in (_fecha_excel(m["fecha"]), m["tag"], m["patente"], m["concepto"], m["monto"],
                    m["dueno"], m["equipo"], "SI" if m["verificado"] else "NO", m["archivo"])])
+        if isinstance(ws.cell(ws.max_row, 1).value, datetime):
+            ws.cell(ws.max_row, 1).number_format = "DD/MM/YYYY"
     ws2 = wb.create_sheet("Gastos tarjetas")
     ws2.append(["FECHA", "CONCEPTO", "CATEGORIA", "MONTO", "BANCO", "RESUMEN"])
     for m in db().execute("""SELECT g.*, r.banco, r.archivo FROM gastos g
@@ -1490,7 +1710,7 @@ def borrar_usuario(uid):
     if not es_admin():
         flash("Solo un administrador puede eliminar usuarios."); return redirect("/config")
     if uid == session["uid"]:
-        flash("No podes eliminar tu propio usuario.")
+        flash("No podés eliminar tu propio usuario.")
     else:   # un admin de empresa no puede tocar a un superadmin (solo otro superadmin)
         extra = "" if session.get("rol") == "superadmin" else " AND rol<>'superadmin'"
         db().execute("DELETE FROM usuarios WHERE id=? AND empresa_id=?" + extra, (uid, emp())); db().commit()
@@ -1610,9 +1830,10 @@ def sembrar_demo(reiniciar=False, hoy=None):
                              f["dueno"] if f else "", f["equipo"] if f else "", 1 if f else 0, fac["nombre"], ahora.isoformat()))
             con.executemany("""INSERT INTO movimientos(empresa_id,fecha,tag,patente,concepto,monto,dueno,equipo,
                 verificado,archivo,creado) VALUES(?,?,?,?,?,?,?,?,?,?,?)""", movs)
-            con.execute("""INSERT INTO archivos(empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella)
-                VALUES(?,?,?,?,?,?,?,?)""", (eid, fac["nombre"], "Peajes", fac["total_doc"],
-                base64.b64encode(fac["pdf"]).decode(), "application/pdf", creado, fac["huella"]))
+            con.execute("""INSERT INTO archivos(empresa_id,nombre,tipo,total_doc,contenido,mime,creado,huella,total_pagar,emisor)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""", (eid, fac["nombre"], "Peajes", fac["total_doc"],
+                base64.b64encode(fac["pdf"]).decode(), "application/pdf", creado, fac["huella"],
+                fac["total_pagar"], fac["emisor"]))
         for res in datos["resumenes"]:
             rid = con.execute("""INSERT INTO resumenes(empresa_id,archivo,banco,titular,periodo,vencimiento,total_resumen,creado)
                 VALUES(?,?,?,?,?,?,?,?) RETURNING id""", (eid, res["nombre"], res["banco"], res["titular"], res["periodo"],
