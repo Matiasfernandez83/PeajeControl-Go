@@ -211,7 +211,7 @@ def test_secret_key_sin_fallback():
 def test_admin_inicial_sin_clave_fija():
     src = open(os.path.join(RAIZ, "app.py"), encoding="utf-8").read()
     assert 'generate_password_hash("admin")' not in src
-    u = A._conectar().execute("SELECT clave FROM usuarios WHERE email=?", (EMAIL,)).fetchone()
+    u = _una_fila("SELECT clave FROM usuarios WHERE email=?", (EMAIL,))
     assert A.check_password_hash(u["clave"], CLAVE) and not A.check_password_hash(u["clave"], "admin")
 
 def test_xl_sanitiza():
@@ -263,7 +263,7 @@ def test_flujo_completo_y_export_sin_formulas():
     assert r.status_code == 302 and "Clave actualizada" in c.get(r.headers["Location"]).get_data(as_text=True)
     r = post(c, "/config/usuario", {"email": "op@test.com", "clave": "operador1", "nombre": "Op"})
     assert r.status_code == 302 and "op@test.com" in c.get("/config").get_data(as_text=True)
-    uid = A._conectar().execute("SELECT id FROM usuarios WHERE email='op@test.com'").fetchone()["id"]
+    uid = _una_fila("SELECT id FROM usuarios WHERE email='op@test.com'")["id"]
     post(c, f"/config/usuario/borrar/{uid}")
     assert "op@test.com" not in c.get("/config").get_data(as_text=True)
     # empresas: crear, aislamiento, borrar
@@ -273,7 +273,7 @@ def test_flujo_completo_y_export_sin_formulas():
     assert re.search(r'class="dato">0</span>', c2.get("/ver/monto").get_data(as_text=True)), "la otra empresa no debe ver datos ajenos"
     assert c2.get("/reportes/descargar/peajes.xlsx").status_code == 302
     assert c2.get("/empresas").status_code == 302  # no es superadmin
-    eid = A._conectar().execute("SELECT id FROM empresas WHERE nombre='Otra SA'").fetchone()["id"]
+    eid = _una_fila("SELECT id FROM empresas WHERE nombre='Otra SA'")["id"]
     post(c, f"/empresas/borrar/{eid}", ref="/empresas")
     assert "Otra SA" not in c.get("/empresas").get_data(as_text=True)
     # borrar movimientos y reportes
@@ -592,6 +592,11 @@ def _subir(c, ruta, archivos):
 def _peajes(nombre, tag, monto="100,00"):
     return (xlsx([["FECHA", "TAG", "CONCEPTO", "IMPORTE"], ["01/10/2026", tag, "Peaje dup", monto]]), nombre)
 
+def _una_fila(sql, args=()):
+    d = A._conectar()
+    try: return d.execute(sql, args).fetchone()
+    finally: d.close()
+
 def _cuenta(tabla, donde="1=1", args=()):
     d = A._conectar()
     try: return d.execute(f"SELECT COUNT(*) n FROM {tabla} WHERE {donde}", args).fetchone()["n"]
@@ -697,7 +702,9 @@ def test_fallo_a_mitad_hace_rollback():
     assert _cuenta("movimientos", "archivo='falla.xlsx'") == 1
 
 def test_esquema_tiene_huella():
-    assert "huella" in A._columnas(A._conectar(), "archivos")
+    con = A._conectar()
+    try: assert "huella" in A._columnas(con, "archivos")
+    finally: con.close()
     assert ("huella", "TEXT") in A._columnas_esperadas()["archivos"]
 
 if __name__ == "__main__":

@@ -9,7 +9,8 @@
   <div class="kpi" ondblclick="abrirPestana('monto')" title="Doble clic o botón Abrir: detalle en otra pestaña">
     <div class="top"><div class="l">Monto total</div><div class="ic-box ac-verde"><svg class="i"><use href="#i-plata"/></svg></div></div>
     <div class="v">{{ kpi.total|pesos }}</div>
-    <div class="pie"><div class="s">Total facturado</div><a class="abrir" href="/ver/monto" target="_blank" rel="noopener" ondblclick="event.stopPropagation()" aria-label="Abrir detalle en otra pestaña">Abrir<svg class="i"><use href="#i-externo"/></svg></a></div>
+    {% if pagar.n %}<div class="s" style="margin-bottom:6px" title="Suma del «Total a pagar» de las facturas que lo declaran (con IVA e impuestos, menos bonificaciones)">A pagar según {{ pagar.n }} factura{{ 's' if pagar.n != 1 }}: <b>{{ pagar.tp|pesos }}</b>{% if pagar.bon %} · bonificaciones {{ pagar.bon|pesos }}{% endif %}</div>{% endif %}
+    <div class="pie"><div class="s">Suma de pasadas (sin impuestos ni bonificaciones)</div><a class="abrir" href="/ver/monto" target="_blank" rel="noopener" ondblclick="event.stopPropagation()" aria-label="Abrir detalle en otra pestaña">Abrir<svg class="i"><use href="#i-externo"/></svg></a></div>
   </div>
   <div class="kpi" ondblclick="abrirPestana('camiones')" title="Doble clic o botón Abrir: detalle en otra pestaña">
     <div class="top"><div class="l">Camiones activos</div><div class="ic-box ac-azul"><svg class="i"><use href="#i-camion"/></svg></div></div>
@@ -51,6 +52,7 @@
       <span class="valor">{{ r.n }} · {{ r.t|pesos }}</span>
     </a>
     {% else %}{{ vacio('bandeja', 'Sin datos') }}{% endfor %}
+    {% if hay_sin_match %}<a class="btn chico gh" href="/sin-match" style="margin-top:12px"><svg class="i"><use href="#i-alerta"/></svg>Ver TAGs que faltan en la flota</a>{% endif %}
   </div>
 </div>
 

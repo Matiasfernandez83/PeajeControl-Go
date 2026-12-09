@@ -154,11 +154,13 @@ def _facturas(rng, flota, meses):
                   ("Cant Descripcion                     TAG          Fecha          Importe", True)]
         for it in items:
             lineas.append((f"{1:<5}{it['concepto']:<30}SI{it['tag']:<11}{it['fecha']:<12}{_ar(it['monto']):>12}", False))
-        lineas += [("", False), (f"Total declarado: $ {_ar(declarado)}", True)]
+        total_pagar = round(declarado * 1.21, 2)   # neto + IVA 21%
+        lineas += [("", False), (f"Total declarado (neto): $ {_ar(declarado)}", True),
+                   (f"Total a pagar (IVA incluido): $ {_ar(total_pagar)}", True)]
         pdf = _pdf(f"Factura de peajes de ejemplo - {emisor}",
                    "Documento ficticio para la demostración de PeajeControl Go. Sin valor fiscal.", lineas,
                    "Documento de ejemplo - no es una factura real")
-        facturas.append({"nombre": nombre, "emisor": emisor, "fecha_doc": fecha_doc, "total_doc": declarado,
+        facturas.append({"nombre": nombre, "emisor": emisor, "fecha_doc": fecha_doc, "total_doc": declarado, "total_pagar": total_pagar,
                          "suma": suma, "items": items, "pdf": pdf, "huella": hashlib.sha256(pdf).hexdigest()})
     return facturas
 

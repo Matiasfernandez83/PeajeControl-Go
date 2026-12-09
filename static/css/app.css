@@ -161,6 +161,7 @@ td.num{font-weight:600}
 .pill.ok{background:var(--ok-bg);color:var(--ok-txt)}.pill.ok::before{background:var(--verde)}
 .pill.sin::before{background:var(--barra-gris)}
 .pill.difiere{background:var(--warn-bg);color:var(--warn-txt);font-weight:600}.pill.difiere::before{background:var(--lima)}
+table.compacta th,table.compacta td{padding-left:10px;padding-right:10px}
 .chip{display:inline-block;padding:2px 10px;background:var(--soft-bg);border:1px solid var(--borde);border-radius:var(--radio-ch);
   font-size:12px;font-weight:600;color:var(--soft-txt)}
 .chip.PEAJE{background:var(--err-bg);color:var(--err-txt);border-color:color-mix(in srgb,var(--rojo) 30%,transparent)}

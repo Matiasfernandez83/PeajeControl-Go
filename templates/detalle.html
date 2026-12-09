@@ -27,7 +27,7 @@
 <div class="tarjeta">
   {% if archivo %}
   <p class="mini">
-    {{ archivo.tipo }} · subida {{ archivo.creado }}{% if archivo.total_doc %} · total del documento {{ archivo.total_doc|pesos }}{% endif %}
+    {{ archivo.tipo }} · subida {{ archivo.creado }}{% if archivo.total_doc %} · neto del documento {{ archivo.total_doc|pesos }}{% endif %}{% if archivo.bonificacion %} · bonificación {{ archivo.bonificacion|pesos }}{% endif %}{% if archivo.total_pagar %} · <b>total a pagar {{ archivo.total_pagar|pesos }}</b>{% endif %}
   </p>
   {% endif %}
   <form class="linea" method="get" style="margin-bottom:16px">

@@ -1,11 +1,11 @@
 /* Flota: modales de agregar/editar equipo y de confirmar la baja (ver templates/flota.html). */
 function abrirEquipo(b){
-  var f=document.getElementById('eq-form'), ed=!!b;
+  var f=document.getElementById('eq-form'), ed=!!(b&&b.dataset.id);   // con data-id: edita; sin data-id: alta (puede traer el TAG precargado)
   document.getElementById('eq-titulo').textContent=ed?'Editar equipo':'Agregar equipo';
   f.action=ed?'/flota/editar/'+b.dataset.id:'/flota/agregar';
-  ['tag','patente','dueno','equipo','estado','marca'].forEach(function(k){document.getElementById('eq-'+k).value=ed?(b.dataset[k]||''):'';});
+  ['tag','patente','dueno','equipo','estado','marca'].forEach(function(k){document.getElementById('eq-'+k).value=b?(b.dataset[k]||''):'';});
   document.getElementById('modal-equipo').classList.add('abierto');
-  document.getElementById('eq-tag').focus();
+  document.getElementById(b&&!ed&&b.dataset.tag?'eq-dueno':'eq-tag').focus();
 }
 function cerrarEquipo(){document.getElementById('modal-equipo').classList.remove('abierto');}
 function confirmarBaja(b){
@@ -14,7 +14,7 @@ function confirmarBaja(b){
   document.getElementById('baja-form').action='/flota/borrar/'+b.dataset.id;
   document.getElementById('modal-baja').classList.add('abierto');
 }
-function cerrarBaja(){document.getElementById('modal-baja').classList.remove('abierto');}
+function cerrarBaja(){var m=document.getElementById('modal-baja');if(m)m.classList.remove('abierto');}
 ['modal-equipo','modal-baja'].forEach(function(id){var m=document.getElementById(id);
-  m.addEventListener('click',function(e){if(e.target===m)m.classList.remove('abierto');});});
+  if(m)m.addEventListener('click',function(e){if(e.target===m)m.classList.remove('abierto');});});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){cerrarEquipo();cerrarBaja();}});

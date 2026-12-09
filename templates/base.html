@@ -94,6 +94,7 @@ document.documentElement.setAttribute('data-theme',t);})();</script>
     <div class="grupo">Operación</div>
     <a class="item {{ 'act' if request.path=='/' }}" href="/"><svg class="i"><use href="#i-tablero"/></svg><span class="txt">Tablero</span></a>
     <a class="item {{ 'act' if request.path=='/importar' or request.path=='/flota' }}" href="/importar"><svg class="i"><use href="#i-subir"/></svg><span class="txt">Importar</span></a>
+    <a class="item {{ 'act' if request.path=='/sin-match' }}" href="/sin-match"><svg class="i"><use href="#i-alerta"/></svg><span class="txt">TAGs sin match</span></a>
     <a class="item {{ 'act' if request.path=='/gastos' }}" href="/gastos"><svg class="i"><use href="#i-tarjeta"/></svg><span class="txt">Gastos tarjetas</span></a>
     <a class="item {{ 'act' if request.path=='/reportes' }}" href="/reportes"><svg class="i"><use href="#i-reportes"/></svg><span class="txt">Reportes</span></a>
     {% if not es_demo %}

@@ -40,14 +40,16 @@
 <div class="tarjeta">
   <h3 style="margin-bottom:16px">Archivos importados</h3>
   <div class="tabla-wrap">
-  <table>
-    <tr><th>Archivo</th><th class="num">Movs.</th><th class="num ocultar-mov">Suma extraída</th><th class="num ocultar-mov">Total doc.</th><th>Control</th>{% if es_admin %}<th></th>{% endif %}</tr>
+  <table class="compacta">
+    <tr><th>Archivo</th><th class="num">Movs.</th><th class="num ocultar-mov ocultar-ch">Suma extraída</th><th class="num ocultar-mov" title="Subtotal sin impuestos que declara la factura">Neto documento</th><th class="num ocultar-mov">Bonificación</th><th class="num ocultar-mov" title="Importe final con impuestos, bonificaciones descontadas">Total a pagar</th><th>Control</th>{% if es_admin %}<th></th>{% endif %}</tr>
     {% for a in archivos %}
     <tr>
       <td>{{ a.archivo }}</td>
       <td class="num">{{ a.n }}</td>
-      <td class="num ocultar-mov">{{ a.t|pesos }}</td>
+      <td class="num ocultar-mov ocultar-ch">{{ a.t|pesos }}</td>
       <td class="num ocultar-mov">{% if a.td %}{{ a.td|pesos }}{% else %}—{% endif %}</td>
+      <td class="num ocultar-mov">{% if a.bon %}{{ a.bon|pesos }}{% else %}—{% endif %}</td>
+      <td class="num ocultar-mov">{% if a.tp %}<b>{{ a.tp|pesos }}</b>{% else %}—{% endif %}</td>
       <td>{% if not a.td %}<span class="pill sin">Sin control</span>{% elif (a.td - a.t)|abs < 1 %}<span class="pill ok">OK</span>{% else %}<span class="pill difiere">Difiere {{ (a.td - a.t)|abs|pesos }}</span>{% endif %}</td>
       {% if es_admin %}<td class="num">
         <form method="post" action="/movimientos/borrar" onsubmit="return confirm('¿Eliminar los movimientos de este archivo?')"><input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -56,7 +58,7 @@
         </form>
       </td>{% endif %}
     </tr>
-    {% else %}<tr><td colspan="{{ 6 if es_admin else 5 }}" class="td-vacio">{{ vacio('archivo', 'Todavía no importaste archivos', 'Subí tu primera factura con el cuadro de arriba.') }}</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="{{ 8 if es_admin else 7 }}" class="td-vacio">{{ vacio('archivo', 'Todavía no importaste archivos', 'Subí tu primera factura con el cuadro de arriba.') }}</td></tr>{% endfor %}
   </table>
   </div>
 </div>
