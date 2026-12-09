@@ -482,6 +482,6 @@ def test_landing_enlaza_a_la_demo_con_y_sin_contacto():
     os.environ["CONTACTO_EMAIL"] = "ventas@ejemplo.com"
     try:
         h = c.get("/").get_data(as_text=True)
-        assert h.count('href="/demo"') >= 2 and "mailto:ventas@ejemplo.com" in h and 'href="#contacto"' in h
+        assert h.count('href="/demo"') >= 2 and "mailto:ventas@ejemplo.com" in h and "Pedir mi prueba gratis" in h
     finally:
         os.environ.pop("CONTACTO_EMAIL", None)
