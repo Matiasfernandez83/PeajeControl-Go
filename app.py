@@ -1236,8 +1236,9 @@ def procesar_peaje(arch, flota_map, flota_pat):
         return r
     nombre = nombre_libre(d, arch.filename)
     nuevos, total = [], 0.0
-    for it in items:   # por TAG (ultimos 8 digitos); sin TAG (Caminos de las Sierras) por patente
-        m = flota_map.get(it["tag"]) if it["tag"] else flota_pat.get(norm_patente(it.get("patente")))
+    for it in items:   # por TAG (ultimos 8 digitos); sin TAG o con TAG fuera de flota, por patente
+        m = flota_map.get(it["tag"]) if it["tag"] else None   # primero por TAG; si no esta (o no hay), por patente
+        if not m and it.get("patente"): m = flota_pat.get(norm_patente(it["patente"]))
         nuevos.append((emp(), it["fecha"], it["tag"], (m["patente"] if m else it.get("patente", "")),
                        it["concepto"], it["monto"], (m["dueno"] if m else ""),
                        (m["equipo"] if m else ""), 1 if m else 0, nombre, datetime.now().isoformat()))
@@ -1386,7 +1387,8 @@ _PAT_SQL = "REPLACE(REPLACE(UPPER(f.patente),' ',''),'-','')"
 
 def reasignar_movimientos(d, tag=None):
     """La flota manda: los movimientos de la empresa cuyo TAG esta en la flota toman su responsable, equipo y patente
-    y pasan a verificados. Con `tag`, solo ese TAG. Los de Caminos de las Sierras (sin TAG) se cruzan por patente.
+    y pasan a verificados. Con `tag`, solo ese TAG. Los que no matchean por TAG (sin TAG, o TAG fuera de la flota)
+    se cruzan por patente.
     Devuelve cuantos movimientos que estaban SIN match quedaron asignados."""
     E = emp()
     filtro, args = ("AND m.tag=?", [tag]) if tag else ("", [])
@@ -1400,15 +1402,21 @@ def reasignar_movimientos(d, tag=None):
         verificado=1
         WHERE empresa_id=? AND tag<>'' {filtro.replace('m.', '')}
         AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND f.tag=movimientos.tag)""", [E] + args)
-    # Los movimientos sin TAG (Caminos de las Sierras) se cruzan por patente.
-    asignados += d.execute(f"""SELECT COUNT(*) n FROM movimientos m WHERE m.empresa_id=? AND (m.tag IS NULL OR m.tag='')
-        AND m.patente<>'' AND {sin_match} AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=m.empresa_id AND {_PAT_SQL}=m.patente)""", (E,)).fetchone()["n"]
+    # Sin match por TAG (sin TAG, como Caminos de las Sierras, o con un TAG que no esta en la flota): se cruzan por
+    # patente, normalizada de los dos lados. El TAG de la flota manda: si el TAG esta en la flota, ya se asigno arriba.
+    # No se pisa el TAG ni la patente del movimiento.
+    pat_mov = "REPLACE(REPLACE(UPPER({}),' ',''),'-','')"
+    sin_tag_en_flota = "(m.tag IS NULL OR m.tag='' OR NOT EXISTS (SELECT 1 FROM flota ft WHERE ft.empresa_id=m.empresa_id AND ft.tag=m.tag))"
+    hay_pat = f"EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=m.empresa_id AND {_PAT_SQL}={pat_mov.format('m.patente')})"
+    asignados += d.execute(f"""SELECT COUNT(*) n FROM movimientos m WHERE m.empresa_id=? AND m.patente IS NOT NULL AND m.patente<>''
+        AND {sin_match} AND {sin_tag_en_flota} AND {hay_pat}""", (E,)).fetchone()["n"]
+    pm = pat_mov.format("movimientos.patente")
     d.execute(f"""UPDATE movimientos SET
-        dueno=COALESCE((SELECT f.dueno FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente ORDER BY f.id LIMIT 1),''),
-        equipo=COALESCE((SELECT f.equipo FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente ORDER BY f.id LIMIT 1),''),
+        dueno=COALESCE((SELECT f.dueno FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}={pm} ORDER BY f.id LIMIT 1),''),
+        equipo=COALESCE((SELECT f.equipo FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}={pm} ORDER BY f.id LIMIT 1),''),
         verificado=1
-        WHERE empresa_id=? AND (tag IS NULL OR tag='') AND patente<>'' AND (verificado=0 OR verificado IS NULL)
-        AND EXISTS (SELECT 1 FROM flota f WHERE f.empresa_id=movimientos.empresa_id AND {_PAT_SQL}=movimientos.patente)""", (E,))
+        WHERE id IN (SELECT m.id FROM movimientos m WHERE m.empresa_id=? AND m.patente IS NOT NULL AND m.patente<>''
+            AND {sin_match} AND {sin_tag_en_flota} AND {hay_pat})""", (E,))
     return asignados
 
 def _aviso_reasignados(n):
