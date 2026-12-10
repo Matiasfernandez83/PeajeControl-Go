@@ -123,7 +123,26 @@ def test_panel_agrupa_por_tag_con_datos_y_no_mezcla_empresas(mundo):
     assert h.index("63000002") < h.index("63000001")               # ordenado por monto
     assert "02/01/2026" in h                                       # ultima fecha REAL (no 10/12/2025 por texto)
     assert "AUBASA, AUSA" in h and "$150,00" in h
-    assert "Agregar a la flota" in h and 'data-tag="63000001"' in h and 'name="volver" value="sin-match"' in h
+    assert "abrirEquipo(this)" in h and 'data-tag="63000001"' in h and 'name="volver" value="sin-match"' in h
+
+def test_panel_avisa_de_pasadas_sin_tag_que_no_estan_en_flota():
+    """Caminos de las Sierras no tiene TAG: sus pasadas sin match cuentan en el tablero y el panel las avisa aparte."""
+    e1, e2 = crear_empresa("Sin Tag A SA"), crear_empresa("Sin Tag B SA")
+    crear_usuario(e1, "sintag-a@t.com", "admin"); crear_usuario(e2, "sintag-b@t.com", "admin")
+    try:
+        c1, c2 = entrar("sintag-a@t.com"), entrar("sintag-b@t.com")
+        assert "no usan TAG" not in c1.get("/sin-match").get_data(as_text=True)          # sin pasadas: sin aviso
+        mov(e1, "", "05/03/2026", 1000.0, "cam.pdf", patente="ZZZ999")                    # sin TAG, patente fuera de flota
+        mov(e1, "", "06/03/2026", 234.5, "cam.pdf", patente="YYY888")
+        mov(e1, "", "06/03/2026", 99.0, "cam.pdf", patente="XXX777", verificado=1)        # verificada: no cuenta
+        mov(e2, "", "06/03/2026", 7777.0, "otra.pdf", patente="WWW666")                   # otra empresa: no se mezcla
+        h = c1.get("/sin-match").get_data(as_text=True)
+        assert "no usan TAG" in h and "<strong>2</strong>" in h and "$1.234,50" in h
+        assert "7.777" not in h and "No hay TAGs sin match" in h                           # la tabla de TAGs sigue vacia
+    finally:
+        for t in ("movimientos", "usuarios"):
+            for e in (e1, e2): q(f"DELETE FROM {t} WHERE empresa_id=?", (e,))
+        for e in (e1, e2): q("DELETE FROM empresas WHERE id=?", (e,))
 
 def test_agregar_desde_el_panel_reasigna_solo_y_respeta_roles(mundo):
     ea = mundo["ea"]
@@ -170,7 +189,7 @@ def test_demo_ve_el_panel_pero_no_agrega():
         c = app.test_client(); assert c.get("/demo").status_code == 302
         r = c.get("/sin-match"); h = r.get_data(as_text=True)
         assert r.status_code == 200 and "TAGs sin match" in h
-        assert "Agregar a la flota" not in h and 'id="modal-equipo"' not in h
+        assert "abrirEquipo(this)" not in h and 'id="modal-equipo"' not in h
         antes = n("SELECT COUNT(*) n FROM flota")
         with c.session_transaction() as s: s["_csrf"] = "t"
         r = c.post("/flota/agregar", data={"_csrf": "t", "tag": "99999999", "volver": "sin-match"})

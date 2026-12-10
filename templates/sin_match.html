@@ -23,14 +23,20 @@
       <td class="ocultar-mov fecha">{{ g.ult }}</td>
       <td class="ocultar-mov">{{ g.emisores }}</td>
       {% if not es_demo %}<td style="text-align:right;white-space:nowrap">
-        <button class="btn chico" type="button" data-tag="{{ g.tag }}" onclick="abrirEquipo(this)"><svg class="i"><use href="#i-mas"/></svg>Agregar a la flota</button>
+        <button class="btn chico" type="button" data-tag="{{ g.tag }}" onclick="abrirEquipo(this)"><svg class="i"><use href="#i-mas"/></svg>Agregar<span class="ocultar-mov"> a la flota</span></button>
       </td>{% endif %}
     </tr>
-    {% else %}<tr><td colspan="{{ 5 if es_demo else 6 }}" class="td-vacio">{{ vacio('camion', 'No hay TAGs sin match', 'Todas las pasadas cargadas pertenecen a equipos de tu flota.') }}</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="{{ 5 if es_demo else 6 }}" class="td-vacio">{{ vacio('camion', 'No hay TAGs sin match', ('Todas las pasadas con TAG pertenecen a equipos de tu flota.' if sin_tag_n else 'Todas las pasadas cargadas pertenecen a equipos de tu flota.')) }}</td></tr>{% endfor %}
   </table>
   </div>
   {{ paginado(pagina, paginas) }}
 </div>
+
+{% if sin_tag_n %}
+<div class="tarjeta">
+  <p class="mini" style="margin:0">Además hay <strong>{{ sin_tag_n }}</strong> pasadas por <strong>{{ sin_tag_monto|pesos }}</strong> de concesionarias que no usan TAG (por ejemplo Caminos de las Sierras, que factura por patente) cuya patente no está en la flota. No figuran en la tabla de arriba porque no tienen TAG: para asignarlas, agregá la patente a la flota en <a href="/flota">Flota</a>. <a href="/ver/sinmatch">Ver todas las pasadas sin match</a>.</p>
+</div>
+{% endif %}
 
 {% if not es_demo %}{% set volver_a_sin_match = true %}{% include "_modal_equipo.html" %}{% endif %}
 {% endblock %}

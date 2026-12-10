@@ -142,6 +142,46 @@ def test_texto_ilegible_da_mensaje_claro():
     except Exception:
         pass  # PDF mal formado: pdfplumber lo rechaza antes, tambien aceptable
 
+# --- regresion: facturas reales que daban "difiere" (fragmentos anonimos, importes inventados) ---
+def test_ausa_bonificacion_con_menos_al_final():
+    """AUSA escribe la bonificacion como '6.044,83-' (menos al final): antes quedaba afuera y el semaforo daba 'difiere'."""
+    r = A.analizar_texto_peajes("""AUTOPISTAS URBANAS S.A.
+Fecha: 23/07/2026
+Cantidad Descripción Importe
+2 CIRCUITO KDT-CAT.5 SI900090000001-HN 7.000,00
+1 CIRCUITO KDT-CAT.7 SI900090000002-HN 6.000,00
+1 AJUSTE CONTRIBUCION ESPECIAL FERROVIARIA 1,87
+1 Bonificacion x % 600,00-
+La presente facturación no implica renuncia
+Gravado No Gravado IVA RG.212 RG 3337 IIBB CEF
+12.400,00 1,87 2.604,00 372,00 0,00 1.240,00
+Total
+16.617,87""")
+    eq(len(r["items"]), 2, "la bonificacion no es un movimiento")
+    eq(r["bonificacion"], 600.0, "bonificacion")
+    eq(r["total_doc"], 13000.0, "total del documento = suma de pases")
+    eq(round(sum(i["monto"] for i in r["items"]), 2), r["total_doc"], "semaforo OK")
+    eq(r["total_pagar"], 16617.87, "total a pagar")
+
+def test_caminos_descuento_y_cargo_sin_patente():
+    """Caminos de las Sierras: 'Descuento por promocion' (sin patente) y un cargo suelto (resarcimiento) tambien cuentan."""
+    r = A.analizar_texto_peajes("""CAMINOS DE LAS SIERRAS S.A. Fecha: 31/07/2026
+Cantidad Precio Alicuota IVA Base Precio Neto
+1 - AA111AA - Ruta 9 Norte Km. 729- 3/4 ejes > 2.10 mts. 5000.00 (21,00) 5000.00
+1 - - Descuento por promocion -100.00 (21,00) -100.00
+1 - RES.DESTR.INFRAES.RUTAPC08/07/26-16:55 2000.00 (21,00) 2000.00
+Total s/descuento Total descuento Subtotal: Importe IVA: Percepción:
+7000.00 -100.00 6900.00 1449.00 0,00 Total 8349.0""")
+    eq(len(r["items"]), 2, "pase + cargo suelto; el descuento no es movimiento")
+    cargo = [i for i in r["items"] if i["monto"] == 2000.0][0]
+    eq((cargo["patente"], cargo["tag"], cargo["fecha"]), ("", "", "08/07/2026"), "cargo sin patente, con su fecha")
+    eq(r["total_doc"], 7000.0, "total sin descuento = suma de pases")
+    eq(r["bonificacion"], 100.0, "el descuento figura como bonificacion")
+    eq(r["total_pagar"], 8349.0, "total a pagar con un solo decimal")
+
+def test_total_pagar_caminos_un_decimal():
+    eq(A._total_a_pagar("4230806.63 -157.45 4230649.18 888436.32 0.00 Total 5119085.5"), 5119085.5, "Caminos con un decimal")
+
 # --- carpeta de archivos reales (solo si existe en esta maquina) ---
 def test_archivos_reales():
     carpeta = "/mnt/user-data/uploads/Facturas Peajecontrol go"

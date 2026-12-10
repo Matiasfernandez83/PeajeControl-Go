@@ -634,15 +634,23 @@ def _total_a_pagar(texto):
             toks = RE_MONTO_PEAJE.findall(linea)
             if len(toks) >= 6:                        # CEAMSE / AUSOL: ultima cifra de la fila de totales
                 total = norm_monto(toks[-1])
-            elif len(toks) >= 4 and "Total" in linea:  # Caminos: "... Total 967922.86"
-                total = norm_monto(toks[-1])
+            elif len(toks) >= 4 and "Total" in linea:  # Caminos: "... Total 967922.86" (a veces con un solo decimal: "5119085.5")
+                mc = re.search(r"Total\s+(\d+[.,]\d{1,2})\s*$", linea)
+                total = norm_monto(mc.group(1)) if mc else norm_monto(toks[-1])
     return total
 
 def _bonificacion(items, ajustes):
     """Suma (en positivo) de las bonificaciones de la factura, con o sin TAG."""
-    b = sum(m for n, m in ajustes if "BONIF" in n.upper())
-    b += sum(i["monto"] for i in items if "BONIF" in i["concepto"].upper() and i["monto"] < 0)
+    b = sum(m for n, m in ajustes if re.search(r"BONIF|DESCUENTO", n, re.I))
+    b += sum(i["monto"] for i in items if re.search(r"BONIF|DESCUENTO", i["concepto"], re.I) and i["monto"] < 0)
     return round(abs(b), 2)
+
+def _fecha_en_texto(txt):
+    """Fecha dd/mm/aa o dd/mm/aaaa dentro de un texto -> dd/mm/aaaa ('' si no hay)."""
+    m = re.search(r"(\d{2})/(\d{2})/(\d{4}|\d{2})\b", txt or "")
+    if not m: return ""
+    a = m.group(3) if len(m.group(3)) == 4 else "20" + m.group(3)
+    return f"{m.group(1)}/{m.group(2)}/{a}"
 
 def _limpiar_concepto(seg):
     seg = re.sub(r"^\s*GASTOS ADMINISTRATIVOS\s+" + _MONTO + r"\s*", "", seg, flags=re.I)
@@ -669,6 +677,16 @@ def analizar_texto_peajes(texto):
             if m:
                 items.append({"fecha": fecha_doc, "tag": "", "patente": norm_patente(m.group(2)),
                               "concepto": m.group(3)[:80], "monto": norm_monto(m.group(4)), "cantidad": int(m.group(1))})
+                continue
+            # Linea sin patente (descuento por promocion, o un cargo suelto como un resarcimiento): tambien suma al total del documento.
+            ml = re.match(r"^\s*(\d+)\s*-\s*(.*?)\s+" + _MONTO + r"\s+\(\d+[.,]\d+\)\s+(" + _MONTO + r")\s*$", linea)
+            if ml:
+                desc, monto = re.sub(r"^\s*-\s*", "", ml.group(2)).strip(), norm_monto(ml.group(3))
+                if monto < 0 or re.search(r"DESC|BONIF", desc, re.I):
+                    ajustes.append((desc, monto))
+                elif monto != 0:
+                    items.append({"fecha": _fecha_en_texto(desc) or fecha_doc, "tag": "", "patente": "",
+                                  "concepto": desc[:80], "monto": monto, "cantidad": int(ml.group(1))})
             continue
         if modo == "tag_previo":
             mt = re.match(r"^\s*SI(\d{8,14})\b", linea)
@@ -702,9 +720,11 @@ def analizar_texto_peajes(texto):
             items.append({"fecha": fecha_doc, "tag": norm_tag(mt.group(1)), "concepto": _limpiar_concepto(seg)[:80],
                           "monto": monto, "cantidad": int(q.group(1)) if q else 1})
         if not ms:
-            ma = re.match(r"^\s*(?:\d+\s+)?([A-Za-zÁÉÍÓÚÑ][^\d]*?)\s+(" + _MONTO + r")\s*$", linea)
+            # El importe puede traer el menos AL FINAL ("6.044,83-"), como la bonificacion de AUSA.
+            ma = re.match(r"^\s*(?:\d+\s+)?([A-Za-zÁÉÍÓÚÑ][^\d]*?)\s+(" + _MONTO + r")(-?)\s*$", linea)
             if ma and re.search(r"GASTOS|BONIF|DESC|AJUSTE|REDONDEO", ma.group(1), re.I):
-                ajustes.append((ma.group(1).strip(), norm_monto(ma.group(2))))
+                monto = norm_monto(ma.group(2))
+                ajustes.append((ma.group(1).strip(), -abs(monto) if ma.group(3) else monto))
     neto = _neto_declarado(texto, emisor)
     # AUSA: el AJUSTE CONTRIBUCION ESPECIAL va como "No gravado", fuera del neto de pases.
     aj = sum(m for n, m in ajustes if "CONTRIBUCION" not in n.upper())
@@ -1479,9 +1499,14 @@ def sin_match():
         u = g["ult"]; g["ult"] = f"{u[6:8]}/{u[4:6]}/{u[:4]}" if len(u) == 8 else "—"
         g["emisores"] = ", ".join(sorted(g["emisores"])) or "—"
     pagina, paginas, off = paginar(len(lista))
+    # Pasadas sin TAG (Caminos de las Sierras, que factura por patente) que tampoco estan en la flota: no tienen TAG para
+    # agregar, pero cuentan en el "Sin match" del tablero. Se avisan aparte para que los numeros no parezcan contradictorios.
+    sin_tag = d.execute("""SELECT COUNT(*) n, COALESCE(SUM(monto),0) t FROM movimientos WHERE empresa_id=?
+        AND (verificado=0 OR verificado IS NULL) AND (tag IS NULL OR tag='')""", (E,)).fetchone()
     return render_template("sin_match.html", tags=lista[off:off + MOV_POR_PAGINA], total=len(lista),
                            pasadas=sum(g["n"] for g in lista), monto=sum(g["t"] for g in lista),
-                           pagina=pagina, paginas=paginas, por_pagina=MOV_POR_PAGINA)
+                           pagina=pagina, paginas=paginas, por_pagina=MOV_POR_PAGINA,
+                           sin_tag_n=sin_tag["n"], sin_tag_monto=sin_tag["t"])
 
 # ================= 3) GASTOS TARJETAS =================
 def procesar_resumen(arch):
