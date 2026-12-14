@@ -30,6 +30,12 @@ def headers_seguridad(resp):
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    # Con sesion iniciada nada se guarda en cache (datos de la empresa). Los estaticos conservan su cache y las
+    # respuestas que ya fijaron su propio Cache-Control (ej. archivos) no se pisan.
+    if session.get("uid") and request.endpoint != "static" and "Cache-Control" not in resp.headers:
+        resp.headers["Cache-Control"] = "no-store"
     # La app usa estilos y scripts inline, por eso 'unsafe-inline'.
     resp.headers.setdefault("Content-Security-Policy", (
         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; "

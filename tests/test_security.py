@@ -59,6 +59,14 @@ def test_headers_seguridad():
                   "style-src 'self' 'unsafe-inline'", "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'"):
         assert parte in csp, f"falta en CSP: {parte}"
     assert "Strict-Transport-Security" not in h  # solo en produccion
+    assert h["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+    assert h["X-Permitted-Cross-Domain-Policies"] == "none"
+    assert "no-store" not in h.get("Cache-Control", "")   # sin sesion no hace falta
+
+def test_no_store_solo_con_sesion():
+    c = logueado()
+    assert c.get("/flota").headers["Cache-Control"] == "no-store"
+    assert "no-store" not in c.get("/static/css/app.css").headers.get("Cache-Control", "")
 
 def test_estaticos_css_js():
     """Los CSS y JS viven en static/ y cada pagina los referencia con un enlace que realmente responde."""
