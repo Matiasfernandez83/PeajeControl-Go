@@ -131,7 +131,8 @@ def demo_excedido(tipo):
 def _volver():
     """A donde volver tras un POST (o un bloqueo del modo demo): la pagina de la que venia (si es de esta misma app) o el tablero."""
     ref = urlparse(request.referrer or "")
-    if ref.netloc == request.host and ref.path.startswith("/") and not ref.path.startswith("//"):
+    # La barra invertida se descarta: los navegadores tratan "/\\sitio.com" como "//sitio.com" (redireccion externa).
+    if ref.netloc == request.host and ref.path.startswith("/") and not ref.path.startswith("//") and "\\" not in ref.path:
         return ref.path + (("?" + ref.query) if ref.query else "")
     return "/"
 
