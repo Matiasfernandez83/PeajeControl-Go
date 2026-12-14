@@ -1907,4 +1907,4 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["sembrar-demo"]:   # python app.py sembrar-demo [--reiniciar]
         print("demo: sembrada" if sembrar_demo(reiniciar="--reiniciar" in sys.argv) else "demo: ya existia, no se tocó nada")
     else:
-        app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
+        app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)), debug=False)
