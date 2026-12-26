@@ -59,6 +59,14 @@ def test_headers_seguridad():
                   "style-src 'self' 'unsafe-inline'", "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'"):
         assert parte in csp, f"falta en CSP: {parte}"
     assert "Strict-Transport-Security" not in h  # solo en produccion
+    assert h["Permissions-Policy"] == "camera=(), microphone=(), geolocation=()"
+    assert h["X-Permitted-Cross-Domain-Policies"] == "none"
+    assert "no-store" not in h.get("Cache-Control", "")   # sin sesion no hace falta
+
+def test_no_store_solo_con_sesion():
+    c = logueado()
+    assert c.get("/flota").headers["Cache-Control"] == "no-store"
+    assert "no-store" not in c.get("/static/css/app.css").headers.get("Cache-Control", "")
 
 def test_estaticos_css_js():
     """Los CSS y JS viven en static/ y cada pagina los referencia con un enlace que realmente responde."""
@@ -717,3 +725,21 @@ if __name__ == "__main__":
                 fallos += 1; print(f"FALLA {nombre}: {type(e).__name__}: {e}")
     print("\nTODO VERDE" if not fallos else f"\n{fallos} test(s) fallaron")
     sys.exit(1 if fallos else 0)
+
+
+def test_volver_no_redirige_afuera():
+    c = logueado(); tok = token(c, "/movimientos")
+    def destino(ref):
+        r = c.post("/movimientos/borrar", data={"_csrf": tok}, headers={"Referer": ref})
+        return r.headers["Location"]
+    assert destino("http://localhost/movimientos?q=1") == "/movimientos?q=1"   # volver a la misma app sigue andando
+    for malo in ("http://evil.com/x", "http://localhost//evil.com", "http://localhost/\\evil.com"):
+        assert destino(malo) == "/", malo
+
+def test_nombre_de_archivo_se_escapa_en_el_aviso():
+    c = logueado()
+    r = c.post("/importar", data={"_csrf": token(c, "/importar"),
+                                  "archivo": (io.BytesIO(b"no es un pdf"), "<script>alert(1)</script>.pdf")},
+               content_type="multipart/form-data", follow_redirects=True)
+    html = r.get_data(as_text=True)
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html

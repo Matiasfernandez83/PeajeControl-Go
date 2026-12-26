@@ -30,6 +30,12 @@ def headers_seguridad(resp):
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+    # Con sesion iniciada nada se guarda en cache (datos de la empresa). Los estaticos conservan su cache y las
+    # respuestas que ya fijaron su propio Cache-Control (ej. archivos) no se pisan.
+    if session.get("uid") and request.endpoint != "static" and "Cache-Control" not in resp.headers:
+        resp.headers["Cache-Control"] = "no-store"
     # La app usa estilos y scripts inline, por eso 'unsafe-inline'.
     resp.headers.setdefault("Content-Security-Policy", (
         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; "
@@ -125,7 +131,8 @@ def demo_excedido(tipo):
 def _volver():
     """A donde volver tras un POST (o un bloqueo del modo demo): la pagina de la que venia (si es de esta misma app) o el tablero."""
     ref = urlparse(request.referrer or "")
-    if ref.netloc == request.host and ref.path.startswith("/") and not ref.path.startswith("//"):
+    # La barra invertida se descarta: los navegadores tratan "/\\sitio.com" como "//sitio.com" (redireccion externa).
+    if ref.netloc == request.host and ref.path.startswith("/") and not ref.path.startswith("//") and "\\" not in ref.path:
         return ref.path + (("?" + ref.query) if ref.query else "")
     return "/"
 
@@ -1900,4 +1907,4 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["sembrar-demo"]:   # python app.py sembrar-demo [--reiniciar]
         print("demo: sembrada" if sembrar_demo(reiniciar="--reiniciar" in sys.argv) else "demo: ya existia, no se tocó nada")
     else:
-        app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
+        app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)), debug=False)
